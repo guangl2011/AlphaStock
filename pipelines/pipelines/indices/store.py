@@ -16,10 +16,17 @@ from typing import Any
 from .compute import ComputedIndex
 from .engine import EngineError
 
+#: Re-publishing an identical row is a no-op. A *different* level for an
+#: already-stored (index_id, date) must never be dropped silently — that would
+#: leave the batch attestation hashing values the table does not hold. The
+#: conditional DO UPDATE only fires when the stored hash differs, and the
+#: append-only trigger (migration 0003) rejects that UPDATE, so the whole
+#: publish rolls back loudly instead.
 _INSERT_LEVEL_SQL = """\
 INSERT INTO index_levels (index_id, date, level, constituent_count, excluded, hash)
 VALUES (%s, %s, %s, %s, %s, %s)
-ON CONFLICT (index_id, date) DO NOTHING"""
+ON CONFLICT (index_id, date) DO UPDATE SET hash = EXCLUDED.hash
+WHERE index_levels.hash <> EXCLUDED.hash"""
 
 _INSERT_ATTESTATION_SQL = """\
 INSERT INTO index_attestations (batch_id, batch_hash, index_count, index_ids)

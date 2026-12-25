@@ -114,3 +114,24 @@ def test_anon_write_grants_revoked(rls_sql: str) -> None:
 def test_attestations_is_append_only(schema_sql: str) -> None:
     assert re.search(r"BEFORE UPDATE ON attestations\b", schema_sql)
     assert re.search(r"BEFORE DELETE ON attestations\b", schema_sql)
+
+
+def test_index_ids_v4_migration_allows_exactly_the_three_indices() -> None:
+    """0005 swaps 0003's v3 id check for the v4.0 ids, and only on an empty table."""
+    sql = load_migration("0005_index_ids_v4.sql")
+    assert "DROP CONSTRAINT index_levels_index_id_check" in sql
+    match = re.search(r"CHECK \(index_id IN \(([^)]*)\)\)", sql)
+    assert match, "index_id CHECK not found"
+    ids = sorted(x.strip().strip("'") for x in match.group(1).split(","))
+    assert ids == ["AS-100", "AS-MCB100", "AS-MCG100"]
+    # The splice guard: refuses to widen the check over existing rows.
+    assert re.search(r"IF EXISTS \(SELECT 1 FROM index_levels\) THEN\s+RAISE EXCEPTION", sql)
+    assert "BEGIN;" in sql and "COMMIT;" in sql
+
+
+def test_index_id_check_covers_every_computed_index() -> None:
+    from pipelines.indices.compute import INDEX_IDS
+
+    sql = load_migration("0005_index_ids_v4.sql")
+    for index_id in INDEX_IDS:
+        assert f"'{index_id}'" in sql, f"{index_id} is computed but rejected by the store"

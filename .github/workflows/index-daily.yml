@@ -57,6 +57,18 @@ jobs:
           python -m pipelines.indices
           --out-dir outputs/index
 
+      # Tiingo allows ~50 requests/hour and the three indices need ~236 symbols.
+      # The fetcher is cache-first, so persisting its cache across runs keeps a
+      # scheduled run incremental instead of refetching every symbol cold.
+      - name: Restore Tiingo close cache
+        if: ${{ github.event_name == 'schedule' || !(github.event_name == 'workflow_dispatch' && inputs.fixture) }}
+        uses: actions/cache@v4
+        with:
+          path: pipelines/outputs/index_cache
+          key: tiingo-eod-${{ github.run_id }}
+          restore-keys: |
+            tiingo-eod-
+
       - name: Compute indices (live Tiingo, fail over to fixture without the secret)
         if: ${{ github.event_name == 'schedule' || !(github.event_name == 'workflow_dispatch' && inputs.fixture) }}
         env:
@@ -65,13 +77,14 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
         run: |
           ARGS="--out-dir outputs/index"
-          if [ -n "$SUPABASE_DB_URL" ] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$PUBLISH" = "true" ]; }; then
-            ARGS="$ARGS --store"
-          fi
           if [ -n "$TIINGO_API_KEY" ]; then
+            # Only live Tiingo levels may ever reach the append-only store.
+            if [ -n "$SUPABASE_DB_URL" ] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$PUBLISH" = "true" ]; }; then
+              ARGS="$ARGS --store"
+            fi
             python -m pipelines.indices --mode live $ARGS
           else
-            echo "::warning::TIINGO_API_KEY secret is not configured — running fixture mode. Add the repository secret to compute live levels."
+            echo "::warning::TIINGO_API_KEY secret is not configured — running fixture mode WITHOUT --store. Fixture closes are never published; add the repository secret to compute and publish live levels."
             python -m pipelines.indices $ARGS
           fi
 

@@ -301,9 +301,7 @@ function IndexResearch({
                         : r.adjusted(pct(e.frameMove))}
                   </td>
                   <td>
-                    <a href={e.source} target="_blank" rel="noreferrer">
-                      {new URL(e.source).hostname.replace(/^www\./, "")}
-                    </a>
+                    <SourceLink url={e.source} />
                   </td>
                 </tr>
               ))}
@@ -333,5 +331,23 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub?: string
       <span className="as-kpi-value">{value}</span>
       {sub ? <span className="as-kpi-sub">{sub}</span> : null}
     </div>
+  );
+}
+
+/** Link only to http(s) sources; anything else renders as inert text. */
+function SourceLink({ url }: { url: string }) {
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+    return <span>{url}</span>;
+  }
+  return (
+    <a href={parsed.href} target="_blank" rel="noreferrer">
+      {parsed.hostname.replace(/^www\./, "")}
+    </a>
   );
 }

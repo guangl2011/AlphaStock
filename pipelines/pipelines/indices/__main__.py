@@ -31,6 +31,7 @@ from .benchmarks import INDEX_BENCHMARKS, BenchmarkSeries, rebase_proxy
 from .compute import (
     BASE_DATES,
     INDEX_IDS,
+    UNIVERSE_LABELS,
     ComputedIndex,
     compute_index,
     load_compositions,
@@ -38,7 +39,7 @@ from .compute import (
 )
 from .engine import EngineError, EodRecord
 from .exclusions import load_exclusions
-from .replacements import load_replacements
+from .replacements import load_replacements, validate_replacements
 
 logger = logging.getLogger(__name__)
 
@@ -120,8 +121,19 @@ def main(argv: list[str] | None = None) -> int:
         help="publish levels to Supabase (requires SUPABASE_DB_URL)",
     )
     args = parser.parse_args(argv)
+    if args.store and args.mode != "live":
+        # Fixture closes are demo data: they must never reach the append-only
+        # production store, whatever the calling workflow passes.
+        parser.error("--store needs --mode live: fixture levels are never published")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+
+    # Universes and the replacement feed are validated before any network call,
+    # so a bad feed fails fast and live mode fetches every incoming name too.
+    compositions = load_compositions(args.mixed_cap_csv, args.large_cap_csv)
+    replacements_path = Path(args.replacements) if args.replacements else _REPLACEMENTS_CSV
+    replacements = load_replacements(replacements_path)
+    validate_replacements(replacements, compositions, UNIVERSE_LABELS)
 
     if args.mode == "live":
         api_key = os.environ.get("TIINGO_API_KEY", "")
@@ -131,8 +143,10 @@ def main(argv: list[str] | None = None) -> int:
         from .fetcher import TiingoEodClient
 
         client = TiingoEodClient(api_key, args.cache_dir, pace_seconds=args.pace_seconds)
-        compositions = load_compositions(args.mixed_cap_csv, args.large_cap_csv)
-        all_tickers = sorted({t for tickers in compositions.values() for t in tickers})
+        all_tickers = sorted(
+            {t for tickers in compositions.values() for t in tickers}
+            | {rep.add_ticker for rep in replacements}
+        )
         # Benchmark proxies share the client and cache.
         proxies = sorted({p for ps in INDEX_BENCHMARKS.values() for p in ps})
         start = min(BASE_DATES.values())
@@ -143,10 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         records = load_fixture_records(args.fixture_file)
         source = "fixture"
 
-    compositions = load_compositions(args.mixed_cap_csv, args.large_cap_csv)
     exclusions = load_exclusions()
-    replacements_path = Path(args.replacements) if args.replacements else _REPLACEMENTS_CSV
-    replacements = load_replacements(replacements_path)
 
     indices = [
         compute_index(

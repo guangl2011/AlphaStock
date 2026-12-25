@@ -60,7 +60,8 @@ def test_late_lister_enters_at_next_quarter_end_not_before():
         "B": _series(DAYS, 10, 0.0),
         "NEW": _series(late_days, 5, 0.05),  # rockets before entry — must not count
     }
-    idx = research.compute_research_index("AS-100", ["A", "B", "NEW"], recs)
+    idx = research.compute_research_index(
+        "AS-100", ["A", "B", "NEW"], recs, listing_dates={"NEW": date(2024, 2, 15)})
     q1_end = date(2024, 3, 29)
     assert idx.entries == [(q1_end, "NEW")]
     assert idx.levels[date(2024, 3, 28)] == pytest.approx(1000.0)
@@ -76,8 +77,10 @@ def test_listing_date_gates_pre_listing_prints():
     gated = research.compute_research_index("AS-100", ["A", "WI"], recs, listing_dates=listed)
     assert gated.entries == [(date(2024, 6, 28), "WI")]
     assert any(e.kind == "pre_listing_prints_ignored" for e in gated.events)
-    ungated = research.compute_research_index("AS-100", ["A", "WI"], recs)
-    assert ungated.entries == [(date(2024, 3, 29), "WI")]
+    # Without its sourced listing date the same history is refused outright,
+    # rather than letting when-issued prints enter at the March rebalance.
+    with pytest.raises(EngineError, match="no documented listing date"):
+        research.compute_research_index("AS-100", ["A", "WI"], recs)
 
 
 def test_listing_dates_file_requires_source(tmp_path):
@@ -300,3 +303,71 @@ def test_2020_2023_vendor_adjustments_are_sourced():
         ("TT", "2020-03-02", "spin_off"), ("HUT", "2023-12-04", "merger"),
     ):
         assert row in by, row
+
+
+# -- stricter event verification and late-entry rules ---------------------------
+
+
+def _ev(ticker, when, kind="spin_off", factor="", status="completed"):
+    return {"ticker": ticker, "date": when.isoformat(), "event": kind, "detail": "d",
+            "yahoo_factor": factor, "index_treatment": "", "status": status, "source": "s"}
+
+
+def test_factor_check_catches_an_unadjusted_spin_off_under_the_flat_bar():
+    days = DAYS[:5]
+    # A 1.197 spin-off left unadjusted drops ~16.5% — below the flat 25% bar.
+    raw = {"J": [EodRecord(d, 100 if i < 2 else 83.5, 100) for i, d in enumerate(days)]}
+    with pytest.raises(EngineError, match="unadjusted factor 1.197"):
+        research.verify_events([_ev("J", days[2], factor="1.197")], raw)
+    adjusted = {"J": _series(days, 100, 0.0)}
+    assert research.verify_events([_ev("J", days[2], factor="1.197")], adjusted)[0][
+        "verified_adjusted"] is True
+
+
+def test_completed_event_for_a_missing_ticker_fails_loudly():
+    with pytest.raises(EngineError, match="no prices in the frame"):
+        research.verify_events([_ev("TYPO", DAYS[2])], {"J": _series(DAYS[:5], 100, 0.0)})
+
+
+def test_non_constituent_and_pre_history_events_are_flagged_not_failed():
+    recs = {"J": _series(DAYS[:5], 100, 0.0)}
+    out = research.verify_events(
+        [_ev("NVDA", DAYS[2], kind="split", factor="10"), _ev("J", DAYS[0], kind="reverse_split")],
+        recs, constituents={"J"},
+    )
+    assert out[0]["verify_note"] == "not an index constituent"
+    assert out[1]["verify_note"] == "on or before the first close in the frame"
+    assert out[1]["verified_adjusted"] is False
+
+
+def test_undocumented_late_listing_fails_the_run():
+    late = [d for d in DAYS if d >= date(2024, 2, 15)]
+    recs = {"A": _series(DAYS, 10, 0.0), "B": _series(DAYS, 10, 0.0), "NEW": _series(late, 5, 0.0)}
+    with pytest.raises(EngineError, match="no documented listing date"):
+        research.compute_research_index("AS-100", ["A", "B", "NEW"], recs, listing_dates={})
+    ok = research.compute_research_index(
+        "AS-100", ["A", "B", "NEW"], recs, listing_dates={"NEW": date(2024, 2, 15)})
+    assert ok.entries == [(date(2024, 3, 29), "NEW")]
+
+
+def test_corporate_event_source_must_be_http(tmp_path):
+    p = tmp_path / "e.csv"
+    p.write_text(
+        '"ticker","date","event","detail","yahoo_factor","index_treatment","status","source"\n'
+        '"X","2024-06-10","split","10-for-1","10","t","completed","javascript:alert(1)"\n'
+    )
+    with pytest.raises(EngineError, match="source must be an http"):
+        research.load_corporate_events(p)
+
+
+def test_ydc_search_window_drives_freshness_years_and_cache_key():
+    from pipelines.indices.corp_events import QUERIES, SearchWindow
+
+    w = SearchWindow(date(2024, 1, 1), date(2026, 12, 25))
+    assert w.freshness == "2024-01-01to2026-12-25"
+    assert w.years == "2024 2025 2026"
+    assert w.cache_tag == "2024-01-01_2026-12-25"
+    q = QUERIES["split"].format(company="KLA Corp", ticker="KLAC", years=w.years)
+    assert q.endswith("2024 2025 2026")
+    with pytest.raises(ValueError):
+        SearchWindow(date(2026, 1, 2), date(2026, 1, 1))

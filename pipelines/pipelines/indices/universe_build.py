@@ -41,18 +41,21 @@ _ROOT = Path(__file__).resolve().parents[2]
 SCREEN_JSON = _ROOT / "data" / "research" / "universe_screen.json"
 THEME_CSV = _ROOT / "data" / "research" / "theme_map.csv"
 OUT_CSV = _ROOT / "data" / "mixed_cap_universe.csv"
-SCREEN_AS_OF = "2026-11-13"
+#: Key in universe_screen.json carrying the snapshot's metadata (as-of date).
+SCREEN_META_KEY = "_meta"
+
+# Cap bands and per-index band targets are the loader's contract
+# (data/mixed_cap.py); importing them keeps the builder and the validator from
+# ever disagreeing about what a valid universe is.
+sys.path.insert(0, str(_ROOT))
+from data.mixed_cap import BAND_RANGES, TARGETS  # noqa: E402
 
 BANDS = ("Mid", "Small", "Micro")
-BAND_RANGES = {"Mid": (2e9, 10e9), "Small": (250e6, 2e9), "Micro": (25e6, 250e6)}
+#: Names at or above this cap belong to AS-100 (Large-Cap), never here.
+LARGE_CAP_FLOOR = BAND_RANGES["Mid"][1]
 MIN_ADT = {"Mid": 10e6, "Small": 3e6, "Micro": 1e6}
 MIN_PRICE = 0.75
 G1_THRESHOLD = 0.10
-#: Constituent counts per band (equal weight, so counts are the weights).
-TARGETS: dict[str, dict[str, int]] = {
-    "AS-MCG100": {"Mid": 40, "Small": 40, "Micro": 20},
-    "AS-MCB100": {"Mid": 70, "Small": 25, "Micro": 5},
-}
 CATEGORIES = frozenset({
     "AI & Compute", "Cooling & Power Management", "Data-Center REITs & Digital Infrastructure",
     "Engineering & Construction", "Grid Equipment & Transformers", "Natural Gas Midstream / LNG",
@@ -117,15 +120,16 @@ def screen(theme: dict[str, dict[str, str]], quotes: dict[str, dict]) -> tuple[
         growth = q.get("revenueGrowth")
         reason = ""
         if band is None:
-            reason = "outside mixed-cap bands" + (" (>= $10B: AS-100 territory)" if mc >= 10e9
-                                                  else " (< $25M floor)")
+            reason = "outside mixed-cap bands" + (
+                " (>= $10B: AS-100 territory)" if mc >= LARGE_CAP_FLOOR
+                else f" (< ${BAND_RANGES['Micro'][0] / 1e6:.0f}M floor)")
         elif px < MIN_PRICE:
             reason = f"price {px:.2f} < {MIN_PRICE}"
         elif adt < MIN_ADT[band]:
             reason = f"ADT ${adt / 1e6:.1f}M < ${MIN_ADT[band] / 1e6:.0f}M ({band})"
         elif row["growth_leg"] == "G1" and (growth is None or growth < G1_THRESHOLD):
             reason = "G1 claimed but YoY revenue growth " + (
-                "unavailable" if growth is None else f"{growth:.0%}") + " < 10%"
+                "unavailable" if growth is None else f"{growth:.0%}") + f" < {G1_THRESHOLD:.0%}"
         if reason:
             rejects.append({"ticker": ticker, "reason": reason})
             continue
@@ -152,7 +156,9 @@ def select(passed: list[Candidate]) -> dict[str, dict[str, list[Candidate]]]:
     return out
 
 
-def universe_csv(passed: list[Candidate], chosen: dict[str, dict[str, list[Candidate]]]) -> str:
+def universe_csv(
+    passed: list[Candidate], chosen: dict[str, dict[str, list[Candidate]]], as_of: str
+) -> str:
     mcg = {c.ticker for cs in chosen["AS-MCG100"].values() for c in cs}
     mcb = {c.ticker for cs in chosen["AS-MCB100"].values() for c in cs}
     rank = {}
@@ -165,13 +171,25 @@ def universe_csv(passed: list[Candidate], chosen: dict[str, dict[str, list[Candi
     w.writerow(COLUMNS)
     for c in sorted((c for c in passed if c.ticker in mcg | mcb), key=lambda c: c.ticker):
         w.writerow([
-            c.ticker, c.company, c.category, c.band, f"{c.market_cap:.0f}", SCREEN_AS_OF,
+            c.ticker, c.company, c.category, c.band, f"{c.market_cap:.0f}", as_of,
             f"{c.price:.2f}", f"{c.adt:.0f}",
             "" if c.growth is None else f"{c.growth:.4f}", c.leg, c.note,
             "1" if c.ticker in mcg else "0", "1" if c.ticker in mcb else "0",
             rank[c.ticker], f"https://finance.yahoo.com/quote/{c.ticker}",
         ])
     return buf.getvalue()
+
+
+def screen_as_of(quotes: dict[str, dict]) -> str:
+    """The screen snapshot's as-of date; a snapshot without one is refused."""
+    meta = quotes.get(SCREEN_META_KEY) or {}
+    as_of = str(meta.get("as_of", "")).strip()
+    if len(as_of) != 10 or as_of[4] != "-" or as_of[7] != "-":
+        raise UniverseBuildError(
+            f"universe_screen.json needs {SCREEN_META_KEY}.as_of (YYYY-MM-DD) — the date the "
+            "quotes were taken; it is stamped on every universe row"
+        )
+    return as_of
 
 
 def load_theme(path: Path = THEME_CSV) -> dict[str, dict[str, str]]:
@@ -183,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     quotes = json.loads(SCREEN_JSON.read_text(encoding="utf-8"))
     passed, rejects = screen(load_theme(), quotes)
     chosen = select(passed)
-    OUT_CSV.write_text(universe_csv(passed, chosen), encoding="utf-8")
+    OUT_CSV.write_text(universe_csv(passed, chosen, screen_as_of(quotes)), encoding="utf-8")
     for index_id, bands in chosen.items():
         print(index_id, {b: len(cs) for b, cs in bands.items()})
     for r in rejects:

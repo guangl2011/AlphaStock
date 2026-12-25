@@ -137,5 +137,12 @@ describe("dictionaries", () => {
     expect(safeNextPath("//evil.example")).toBe("/");
     expect(safeNextPath("https://evil.example")).toBe("/");
     expect(safeNextPath(null)).toBe("/");
+    // Control characters are stripped by URL parsing ("/\t/evil" → "//evil").
+    expect(safeNextPath("/\t/evil.example")).toBe("/");
+    expect(safeNextPath("/\n/evil.example")).toBe("/");
+    expect(safeNextPath("/\r/evil.example")).toBe("/");
+    expect(safeNextPath("/\\evil.example")).toBe("/");
+    // Legitimate deep links survive with query and hash.
+    expect(safeNextPath("/research?period=2022#cagr")).toBe("/research?period=2022#cagr");
   });
 });

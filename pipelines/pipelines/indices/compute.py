@@ -3,7 +3,7 @@
 A run consumes EOD records for every constituent (fixture or live Tiingo)
 and produces three artifacts per run directory:
 
-* ``index_levels.csv`` — daily levels for both indices (canonical format).
+* ``index_levels.csv`` — daily levels for every index (canonical format).
 * ``index_metadata.json`` — base dates, exclusions, events, proxy mapping,
   and the SHA-256 attestation of the levels file.
 * ``comparison.csv`` / ``comparison.json`` — index vs benchmark proxies for
@@ -60,12 +60,6 @@ UNIVERSE_LABELS: dict[str, str] = {
     "AS-100": "LargeCap100",
     "AS-MCG100": "MCG100",
     "AS-MCB100": "MCB100",
-}
-
-INDEX_NAMES: dict[str, str] = {
-    "AS-100": "Large-Cap 100",
-    "AS-MCG100": "Mixed-Cap-Growth 100",
-    "AS-MCB100": "Mixed-Cap-Balanced 100",
 }
 
 METHODOLOGY_VERSION = "4.0"
@@ -131,7 +125,7 @@ def _effective_composition(
 
 
 def _universe_name(index_id: str) -> str:
-    # Exclusions CSV records the sheet's universe label.
+    # Exclusions / replacements CSVs record the universe label, not the index id.
     return UNIVERSE_LABELS[index_id]
 
 

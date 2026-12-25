@@ -37,21 +37,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 SEARCH_URL = "https://ydc-index.io/v1/search"
-FRESHNESS = "2020-01-01to2026-11-14"
 _ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE = _ROOT / "outputs" / "ydc_cache"
 
 QUERIES = {
-    "split": "{company} ({ticker}) stock split OR reverse stock split "
-             "2020 2021 2022 2023 2024 2025 2026",
+    "split": "{company} ({ticker}) stock split OR reverse stock split {years}",
     "corp": "{company} ({ticker}) ticker symbol change OR spin-off OR merger OR "
-            "acquisition completed OR IPO OR delisting OR business combination "
-            "2020 2021 2022 2023 2024 2025 2026",
+            "acquisition completed OR IPO OR delisting OR business combination {years}",
 }
 
 _PATTERNS = {
@@ -85,10 +83,36 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
-def search(query: str, api_key: str, count: int = 8, retries: int = 3) -> dict:
+@dataclass(frozen=True)
+class SearchWindow:
+    """The date range every query is limited to (You.com ``freshness``)."""
+
+    start: date
+    end: date
+
+    def __post_init__(self) -> None:
+        if self.start > self.end:
+            raise ValueError(f"search window starts after it ends: {self.start} > {self.end}")
+
+    @property
+    def freshness(self) -> str:
+        return f"{self.start.isoformat()}to{self.end.isoformat()}"
+
+    @property
+    def years(self) -> str:
+        return " ".join(str(y) for y in range(self.start.year, self.end.year + 1))
+
+    @property
+    def cache_tag(self) -> str:
+        return f"{self.start.isoformat()}_{self.end.isoformat()}"
+
+
+def search(
+    query: str, api_key: str, window: SearchWindow, count: int = 8, retries: int = 3
+) -> dict:
     """One You.com search; raises on persistent failure (never returns partial)."""
     url = f"{SEARCH_URL}?" + urllib.parse.urlencode(
-        {"query": query, "count": count, "freshness": FRESHNESS}
+        {"query": query, "count": count, "freshness": window.freshness}
     )
     req = urllib.request.Request(
         url, headers={"X-API-Key": api_key, "User-Agent": "alphastock-pipelines",
@@ -111,16 +135,22 @@ def search(query: str, api_key: str, count: int = 8, retries: int = 3) -> dict:
 
 
 def gather(
-    names: dict[str, str], api_key: str, cache_dir: Path, workers: int = 6
+    names: dict[str, str], api_key: str, cache_dir: Path, window: SearchWindow,
+    workers: int = 6,
 ) -> dict[str, dict[str, dict]]:
-    """Raw search payloads per (ticker, kind), cache-first."""
+    """Raw search payloads per (ticker, kind), cache-first.
+
+    The window is part of the cache key, so widening it re-searches instead of
+    serving results that could not contain the newer events.
+    """
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     def one(ticker: str, kind: str) -> tuple[str, str, dict]:
-        path = cache_dir / f"{ticker}_{kind}.json"
+        path = cache_dir / f"{ticker}_{kind}_{window.cache_tag}.json"
         if path.is_file():
             return ticker, kind, json.loads(path.read_text(encoding="utf-8"))
-        payload = search(QUERIES[kind].format(company=names[ticker], ticker=ticker), api_key)
+        query = QUERIES[kind].format(company=names[ticker], ticker=ticker, years=window.years)
+        payload = search(query, api_key, window)
         path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
         return ticker, kind, payload
 
@@ -173,7 +203,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pipelines.indices.corp_events")
     parser.add_argument("--cache-dir", default=str(DEFAULT_CACHE))
     parser.add_argument("--report", required=True, help="write candidates JSON here")
+    parser.add_argument("--start", default=None,
+                        help="window start, ISO date (default: the research frame start)")
+    parser.add_argument("--end", default=None, help="window end, ISO date (default: today)")
     args = parser.parse_args(argv)
+    from .research import FRAME_START
+
+    window = SearchWindow(
+        date.fromisoformat(args.start) if args.start else FRAME_START,
+        date.fromisoformat(args.end) if args.end else date.today(),
+    )
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
 
     api_key = os.environ.get("YDC_API_KEY", "")
@@ -185,10 +224,10 @@ def main(argv: list[str] | None = None) -> int:
     names = {e.ticker: e.company for e in load_large_cap()}
     names.update({e.ticker: e.company for e in load_mixed_cap()})
     cache = Path(args.cache_dir)
-    if not api_key and not all((cache / f"{t}_{k}.json").is_file()
+    if not api_key and not all((cache / f"{t}_{k}_{window.cache_tag}.json").is_file()
                                for t in names for k in QUERIES):
         parser.error("YDC_API_KEY is required until every query is cached")
-    payloads = gather(names, api_key, cache)
+    payloads = gather(names, api_key, cache, window)
     report = {
         t: [asdict(c) for c in extract(t, names[t], payloads[t])] for t in sorted(payloads)
     }

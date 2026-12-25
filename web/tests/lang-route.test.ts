@@ -83,4 +83,12 @@ describe("GET /lang jump page", () => {
     expect(html).toContain('location.replace("/themes");');
     expect(html).not.toContain("document.cookie");
   });
+
+  it("never jumps off-site when next hides a tab, newline or CR", async () => {
+    for (const evil of ["/\t/evil.example", "/\n/evil.example", "/\r/evil.example"]) {
+      const html = await htmlFor(langParams(evil));
+      expect(html, JSON.stringify(evil)).toContain('location.replace("/");');
+      expect(html).not.toContain("evil.example");
+    }
+  });
 });

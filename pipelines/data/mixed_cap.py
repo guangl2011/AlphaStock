@@ -34,6 +34,10 @@ TARGETS = {
     "AS-MCB100": {"Mid": 70, "Small": 25, "Micro": 5},
 }
 GROWTH_LEGS = frozenset({"G1", "G2", "G3", "G4"})
+#: Which CSV membership column belongs to which index — one mapping, used by
+#: validation and by compositions(), so an index can never fall through to the
+#: wrong flag.
+MEMBERSHIP_FLAG = {"AS-MCG100": "in_mcg", "AS-MCB100": "in_mcb"}
 
 
 class MixedCapValidationError(ValueError):
@@ -55,7 +59,10 @@ class MixedCapEntry:
     source_url: str
 
 
-def load_mixed_cap(path: Path | str = MIXED_CAP_CSV) -> list[MixedCapEntry]:
+def load_mixed_cap(
+    path: Path | str = MIXED_CAP_CSV,
+    large_cap_tickers: set[str] | None = None,
+) -> list[MixedCapEntry]:
     path = Path(path)
     if not path.is_file():
         raise MixedCapValidationError(f"mixed-cap universe file not found: {path}")
@@ -84,7 +91,13 @@ def load_mixed_cap(path: Path | str = MIXED_CAP_CSV) -> list[MixedCapEntry]:
         for col in ("company", "category", "growth_note", "source_url", "market_cap_as_of"):
             if not row[col].strip():
                 raise MixedCapValidationError(f"{t}: empty required field {col!r}")
-        mcg, mcb = row["in_mcg"].strip() == "1", row["in_mcb"].strip() == "1"
+        flags = {}
+        for col in MEMBERSHIP_FLAG.values():
+            value = row[col].strip()
+            if value not in ("0", "1"):
+                raise MixedCapValidationError(f"{t}: {col} must be 0 or 1, got {value!r}")
+            flags[col] = value == "1"
+        mcg, mcb = flags["in_mcg"], flags["in_mcb"]
         if not (mcg or mcb):
             raise MixedCapValidationError(f"{t}: row belongs to neither index")
         out.append(MixedCapEntry(
@@ -93,16 +106,24 @@ def load_mixed_cap(path: Path | str = MIXED_CAP_CSV) -> list[MixedCapEntry]:
             row["growth_note"].strip(), mcg, mcb, row["source_url"].strip(),
         ))
     for index_id, targets in TARGETS.items():
-        flag = "in_mcg" if index_id == "AS-MCG100" else "in_mcb"
+        flag = MEMBERSHIP_FLAG[index_id]
         got = Counter(e.cap_band for e in out if getattr(e, flag))
         if dict(got) != targets:
             raise MixedCapValidationError(f"{index_id} band counts {dict(got)} != {targets}")
+    # Hard invariant: no mixed-cap name may be an AS-100 (Large-Cap) constituent.
+    if large_cap_tickers is None:
+        from .large_cap import load_large_cap
+
+        large_cap_tickers = {e.ticker for e in load_large_cap()}
+    clash = sorted({e.ticker for e in out} & set(large_cap_tickers))
+    if clash:
+        raise MixedCapValidationError(f"mixed-cap rows are AS-100 constituents: {clash}")
     return out
 
 
 def compositions(entries: list[MixedCapEntry] | None = None) -> dict[str, list[str]]:
     entries = entries if entries is not None else load_mixed_cap()
     return {
-        "AS-MCG100": sorted(e.ticker for e in entries if e.in_mcg),
-        "AS-MCB100": sorted(e.ticker for e in entries if e.in_mcb),
+        index_id: sorted(e.ticker for e in entries if getattr(e, flag))
+        for index_id, flag in MEMBERSHIP_FLAG.items()
     }

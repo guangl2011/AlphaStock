@@ -17,7 +17,7 @@ Outputs in ``--out-dir`` (default ``outputs/correlation``):
 * ``stock_factor_summary.csv`` — per stock × factor: trailing 63-day beta
   and correlation, plus per-direction signal-event abnormal-return
   aggregates for that stock.
-* ``correlation_matrices.csv`` — pairwise correlations among both indices
+* ``correlation_matrices.csv`` — pairwise correlations among all indices
   and all eight factors, per window (full/63d/21d).
 * ``correlation_metadata.json`` — factor definitions, window rules, event
   aggregates by direction and category, alignment gaps, and the SHA-256
@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.stocks:
             stocks = _resolve_stocks(args.stocks, set(), set())
         else:
-            # Default stock layer: every constituent of both indices.
+            # Default stock layer: every constituent of every index.
             from ..indices.compute import load_compositions
 
             compositions = load_compositions()
@@ -372,7 +372,7 @@ def correlation_matrices_csv(
     index_returns: Mapping[str, Mapping[date, float]],
     factor_series: Mapping[str, Mapping[date, float]],
 ) -> str:
-    """Pairwise correlations across both indices and all factors, per window.
+    """Pairwise correlations across all indices and all factors, per window.
 
     The windowed value is the final trailing-window value — the last entry
     of the rolling series, which by construction uses only data up to the

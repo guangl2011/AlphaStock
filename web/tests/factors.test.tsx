@@ -30,9 +30,32 @@ describe("factors fixture", () => {
   });
 
   it("looks up the symmetric matrix and pins the diagonal at 1", () => {
-    const full = data.correlations.full;
-    expect(correlationOf(full, "AS-MCG100", "AS-MCB100")).toBe(correlationOf(full, "AS-MCB100", "AS-MCG100"));
-    expect(correlationOf(full, "MKT", "MKT")).toBe(1);
+    const m = { "A|B": 0.5 };
+    expect(correlationOf(m, "A", "B")).toBe(0.5);
+    expect(correlationOf(m, "B", "A")).toBe(0.5);
+    expect(correlationOf(m, "A", "C")).toBeNull();
+    expect(correlationOf(m, "Z", "Z")).toBe(1);
+    // The committed fixture actually carries the MCG/MCB pair.
+    const v = correlationOf(data.correlations.full, "AS-MCG100", "AS-MCB100");
+    expect(typeof v === "number" && Number.isFinite(v)).toBe(true);
+  });
+
+  it("rejects malformed fixtures loudly", () => {
+    const good = JSON.parse(JSON.stringify(factorsFixture));
+    expect(() => parseFactorsFixture({ ...good, methodology_version: undefined })).toThrow(
+      "missing version/source",
+    );
+    const noConstruction = JSON.parse(JSON.stringify(good));
+    delete noConstruction.catalog[0].construction;
+    expect(() => parseFactorsFixture(noConstruction)).toThrow("catalog[0] is malformed");
+    const stringBeta = JSON.parse(JSON.stringify(good));
+    const firstIndex = Object.keys(stringBeta.exposures)[0];
+    stringBeta.exposures[firstIndex].factors.MKT.beta = "0.5";
+    expect(() => parseFactorsFixture(stringBeta)).toThrow("is not a number");
+    const badLeaders = JSON.parse(JSON.stringify(good));
+    const leaderIndex = Object.keys(badLeaders.stock_leaders)[0];
+    badLeaders.stock_leaders[leaderIndex].MKT = "nope";
+    expect(() => parseFactorsFixture(badLeaders)).toThrow("is malformed");
   });
 });
 

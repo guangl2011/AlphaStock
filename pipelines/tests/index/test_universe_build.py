@@ -15,7 +15,9 @@ def _run():
 
 def test_build_reproduces_committed_universe() -> None:
     passed, _, chosen = _run()
-    assert ub.universe_csv(passed, chosen) == ub.OUT_CSV.read_text(encoding="utf-8")
+    quotes = json.loads(ub.SCREEN_JSON.read_text(encoding="utf-8"))
+    as_of = ub.screen_as_of(quotes)
+    assert ub.universe_csv(passed, chosen, as_of) == ub.OUT_CSV.read_text(encoding="utf-8")
 
 
 def test_rules_band_tradability_and_g1_evidence() -> None:

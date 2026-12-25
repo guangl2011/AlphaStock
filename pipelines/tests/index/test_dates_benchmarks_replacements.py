@@ -13,9 +13,16 @@ from pipelines.indices.benchmarks import (
     comparison_rows,
     rebase_proxy,
 )
+from pipelines.indices.compute import UNIVERSE_LABELS
 from pipelines.indices.dates import first_monday, rebalance_dates
 from pipelines.indices.engine import EngineError, EodRecord
-from pipelines.indices.replacements import ReplacementError, due_on, load_replacements
+from pipelines.indices.replacements import (
+    Replacement,
+    ReplacementError,
+    due_on,
+    load_replacements,
+    validate_replacements,
+)
 
 
 class TestRebalanceDates:
@@ -129,3 +136,44 @@ class TestReplacements:
         path = self._csv(tmp_path, "effective_date,universe,remove_ticker\n")
         with pytest.raises(ReplacementError, match="missing column"):
             load_replacements(path)
+
+
+# -- v4.0 replacement-feed validation ------------------------------------------
+
+_COMP = {
+    "AS-100": ["BIG1", "BIG2"],
+    "AS-MCG100": ["SHARED", "MCGONLY"],
+    "AS-MCB100": ["SHARED", "MCBONLY"],
+}
+
+
+def _rep(universe: str, remove: str, add: str) -> Replacement:
+    return Replacement(date(2026, 12, 7), universe, remove, add, "test")
+
+
+def test_valid_feed_passes() -> None:
+    validate_replacements(
+        [_rep("MCG100", "SHARED", "NEW"), _rep("MCB100", "SHARED", "NEW"),
+         _rep("MCG100", "MCGONLY", "NEW2"), _rep("LargeCap100", "BIG1", "BIG3")],
+        _COMP, UNIVERSE_LABELS,
+    )
+
+
+def test_legacy_or_unknown_label_is_rejected() -> None:
+    with pytest.raises(ReplacementError, match="unknown universe 'Mixed'"):
+        validate_replacements([_rep("Mixed", "SHARED", "NEW")], _COMP, UNIVERSE_LABELS)
+
+
+def test_outgoing_name_must_be_a_constituent() -> None:
+    with pytest.raises(ReplacementError, match="is not a constituent"):
+        validate_replacements([_rep("MCG100", "NOPE", "NEW")], _COMP, UNIVERSE_LABELS)
+
+
+def test_mixed_cap_never_takes_an_as100_name() -> None:
+    with pytest.raises(ReplacementError, match="AS-100 constituent"):
+        validate_replacements([_rep("MCG100", "MCGONLY", "BIG1")], _COMP, UNIVERSE_LABELS)
+
+
+def test_shared_removal_needs_both_indices() -> None:
+    with pytest.raises(ReplacementError, match="shared by AS-MCG100 and AS-MCB100"):
+        validate_replacements([_rep("MCG100", "SHARED", "NEW")], _COMP, UNIVERSE_LABELS)
