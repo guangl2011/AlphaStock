@@ -15,11 +15,11 @@ and adds only what a backfill needs:
   chart and tables without recomputing the index.
 * **Point-in-time entry.** A constituent that was not trading on the base
   date (IPO, spin-off, relisting, de-SPAC) enters at the first quarterly
-  rebalance on/after its sourced listing date — never retroactively. SPAC
-  trust-shell prints filed under the final ticker never count. GE Vernova's when-issued
-  prints (2024-03-27..04-01) never count: a sourced regular-way listing
-  date in ``data/research/listing_dates.csv`` gates eligibility, so GEV
-  enters at the 2024-06-28 rebalance.
+  rebalance on/after its sourced listing date — never retroactively. A late
+  name without a documented date fails the run. Pre-listing vendor prints
+  never count: e.g. OKLO's SPAC-shell history (listed 2024-05-10) and SERV's
+  OTC prints before its 2024-04-18 Nasdaq uplisting are ignored, and both
+  enter at the 2024-06-28 rebalance.
   Every entry is recorded as a structured event.
 * **Documented exclusions stay documented.** Gaps are reconciled through
   ``index_exclusions.csv`` exactly as in production; an undocumented gap
@@ -52,6 +52,7 @@ import json
 import logging
 import math
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -76,6 +77,9 @@ CORP_EVENTS_CSV = _ROOT / "data" / "research" / "corporate_events.csv"
 ADJUSTED_KINDS = frozenset({"split", "reverse_split", "spin_off", "special_dividend", "merger"})
 #: A larger one-day close move on such an event date means the vendor did not adjust.
 UNADJUSTED_MOVE = 0.25
+#: Factor-based check applies only when the unadjusted action would move the
+#: close by at least this much.
+FACTOR_CHECK_MIN = 0.10
 DEFAULT_OUT_DIR = _ROOT / "outputs" / "research"
 
 #: Thematic comparators shown alongside each index's broad benchmark set.
@@ -86,9 +90,11 @@ CAVEATS = (
     "hindsight, so the 2020-2026 series carries survivorship and look-ahead bias by "
     "construction. Read it as 'how today's names travelled', not as an achievable "
     "track record.",
-    "Price return only (ordinary dividends unadjusted), equal weight, quarterly "
-    "rebalance on the last trading day of Mar/Jun/Sep/Dec — production methodology "
-    "v4.0 mechanics.",
+    "Price return, equal weight, quarterly rebalance on the last trading day of "
+    "Mar/Jun/Sep/Dec — production methodology v4.0 mechanics. Ordinary dividends are "
+    "unadjusted, but any single distribution worth more than 2% of the price (e.g. some "
+    "MLP and REIT payouts) is neutralised like a special dividend, so those names carry "
+    "part of their income return.",
     "Late listings (IPO / spin-off / relisting / de-SPAC after 2020-01-02) enter at the first "
     "quarterly rebalance on/after their sourced regular-way listing date "
     "(data/research/listing_dates.csv); when-issued, OTC and SPAC trust-shell prints "
@@ -115,8 +121,9 @@ CAVEATS_ZH = (
     "本回测采用当前成分股：三个宇宙均于 2026 年 11 月在已知结果的情况下选出，"
     "因此 2020–2026 年序列天然带有幸存者偏差和前视偏差。请将其理解为“当前这批股票的历史走势”，"
     "而非可实现的业绩记录。",
-    "仅计价格收益（普通股息不调整），等权重，于每年 3/6/9/12 月最后一个交易日季度再平衡，"
-    "沿用生产方法论 v4.0 的计算机制。",
+    "计算价格收益，等权重，于每年 3/6/9/12 月最后一个交易日季度再平衡，沿用生产方法论 v4.0 "
+    "的计算机制。普通股息不调整，但单次派息超过股价 2% 的（如部分 MLP 与 REIT）按特别股息"
+    "处理，因此这些股票包含部分股息收益。",
     "2020-01-02 之后上市的公司（IPO、分拆、重新上市、SPAC 合并）在其有据可查的正式上市日"
     "之后的首个季度再平衡日纳入（见 data/research/listing_dates.csv）；"
     "when-issued、场外（OTC）及 SPAC 空壳期报价一律不计。",
@@ -204,37 +211,88 @@ def load_corporate_events(path: Path | str = CORP_EVENTS_CSV) -> list[dict[str, 
             for col in ("ticker", "date", "event", "detail", "status", "source"):
                 if not row[col].strip():
                     raise EngineError(f"corporate_events.csv line {i}: {col} is required")
-            date.fromisoformat(row["date"])
+            try:
+                date.fromisoformat(row["date"].strip())
+            except ValueError as exc:
+                raise EngineError(
+                    f"corporate_events.csv line {i}: bad date {row['date']!r}"
+                ) from exc
+            src = urllib.parse.urlsplit(row["source"].strip())
+            if src.scheme not in ("http", "https") or not src.netloc:
+                raise EngineError(
+                    f"corporate_events.csv line {i}: source must be an http(s) URL"
+                )
             rows.append({c: row[c].strip() for c in _EVENT_COLUMNS})
     return sorted(rows, key=lambda r: (r["date"], r["ticker"], r["event"]))
 
 
 def verify_events(
-    events: list[dict[str, str]], records: dict[str, list[EodRecord]]
+    events: list[dict[str, str]],
+    records: dict[str, list[EodRecord]],
+    constituents: set[str] | None = None,
 ) -> list[dict]:
     """Check each completed split / spin-off is already adjusted in the frame.
 
     On the first trading day on/after the event date, the ticker's close move
     must be ordinary (|move| <= UNADJUSTED_MOVE); a gap means the vendor left
     the action in the raw series and the index would book a fake loss/gain.
+    When the vendor factor is recorded, the move is also compared with what the
+    *unadjusted* action would have produced (1/factor - 1): a move at least half
+    that size, in the same direction, fails too — the flat bar alone would let
+    an unadjusted ~16% spin-off through. Factors implying < 10% are too close
+    to ordinary volatility to judge and rely on the flat bar only.
+
+    A completed event whose ticker is absent from the frame is an error, never a
+    silent skip. An event dated after the frame ends, or on/before the ticker's
+    first close (nothing earlier to mis-adjust), is marked
+    ``verified_adjusted: False`` with a ``verify_note``.
     """
     out = []
     for ev in events:
         row: dict = dict(ev)
-        recs = records.get(ev["ticker"], [])
-        if ev["event"] in ADJUSTED_KINDS and ev["status"] == "completed" and recs:
+        if constituents is not None and ev["ticker"] not in constituents:
+            # Kept for the record (e.g. a name that left every index), but it
+            # cannot move any index level, so it is not checked against prices.
+            row["verify_note"] = "not an index constituent"
+            out.append(row)
+            continue
+        if ev["event"] in ADJUSTED_KINDS and ev["status"] == "completed":
+            recs = records.get(ev["ticker"], [])
+            label = f"{ev['ticker']} {ev['event']} on {ev['date']}"
+            if not recs:
+                raise EngineError(f"{label}: ticker has no prices in the frame — fix the "
+                                  "ticker in corporate_events.csv or add it to the frame")
             when = date.fromisoformat(ev["date"])
             idx = next((i for i, r in enumerate(recs) if r.date >= when), None)
-            if idx is not None and idx > 0:
-                move = recs[idx].close / recs[idx - 1].close - 1
-                row["frame_date"] = recs[idx].date.isoformat()
-                row["frame_move"] = _r(move)
-                if abs(move) > UNADJUSTED_MOVE:
+            if idx is None:
+                row["verified_adjusted"] = False
+                row["verify_note"] = "after frame end"
+                out.append(row)
+                continue
+            if idx == 0:
+                # The series starts on/after the action (e.g. a reverse split on
+                # the uplisting day): no earlier close exists to be mis-adjusted.
+                row["verified_adjusted"] = False
+                row["verify_note"] = "on or before the first close in the frame"
+                out.append(row)
+                continue
+            move = recs[idx].close / recs[idx - 1].close - 1
+            row["frame_date"] = recs[idx].date.isoformat()
+            row["frame_move"] = _r(move)
+            if abs(move) > UNADJUSTED_MOVE:
+                raise EngineError(
+                    f"{label}: close moved {move:+.1%} — the frame looks unadjusted for this action"
+                )
+            factor = float(ev["yahoo_factor"]) if ev.get("yahoo_factor") else None
+            if factor:
+                unadjusted = 1.0 / factor - 1.0
+                if (abs(unadjusted) >= FACTOR_CHECK_MIN and move * unadjusted > 0
+                        and abs(move) >= 0.5 * abs(unadjusted)):
                     raise EngineError(
-                        f"{ev['ticker']} {ev['event']} on {ev['date']}: close moved "
-                        f"{move:+.1%} — the frame looks unadjusted for this action"
+                        f"{label}: close moved {move:+.1%}, close to the {unadjusted:+.1%} an "
+                        f"unadjusted factor {factor} would cause — the frame looks unadjusted"
                     )
-                row["verified_adjusted"] = True
+            row["verified_adjusted"] = True
         out.append(row)
     return out
 
@@ -310,8 +368,11 @@ def compute_research_index(
     for t in deferred:
         first = records[t][0].date
         if t not in listed:
-            logger.warning("%s: %s first trades %s with no documented listing date — "
-                           "add it to data/research/listing_dates.csv", index_id, t, first)
+            raise EngineError(
+                f"{index_id}: {t} first trades {first}, after the frame start, with no "
+                "documented listing date — add a sourced row to "
+                "data/research/listing_dates.csv (late listings are never back-filled)"
+            )
         elif first < listed[t]:
             pre_listing.append(IndexEvent(
                 listed[t], "pre_listing_prints_ignored",
@@ -716,7 +777,10 @@ def main(argv: list[str] | None = None) -> int:
     records = parse_frame(text)
     exclusions = load_exclusions()
     listing_dates = load_listing_dates()
-    corporate_events = verify_events(load_corporate_events(), records)
+    corporate_events = verify_events(
+        load_corporate_events(), records,
+        {t for tickers in compositions.values() for t in tickers},
+    )
     indices = [
         compute_research_index(i, compositions[i], records, exclusions,
                                listing_dates=listing_dates)

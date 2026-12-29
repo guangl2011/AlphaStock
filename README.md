@@ -79,6 +79,9 @@ in filename order:
 ```bash
 psql "$SUPABASE_DB_URL" -f db/migrations/0001_signal_store.sql
 psql "$SUPABASE_DB_URL" -f db/migrations/0002_rls.sql
+psql "$SUPABASE_DB_URL" -f db/migrations/0003_index_levels.sql
+psql "$SUPABASE_DB_URL" -f db/migrations/0004_user_tables.sql
+psql "$SUPABASE_DB_URL" -f db/migrations/0005_index_ids_v4.sql   # refuses to run unless index_levels is empty
 ```
 
 `0001` creates the five tables (`signals`, `companies`, `attestations`, `source_health`,

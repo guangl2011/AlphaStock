@@ -59,3 +59,28 @@ def test_band_counts_are_enforced(tmp_path: Path) -> None:
         next(r for r in rows if r["in_mcg"] == "1" and r["in_mcb"] == "1")["in_mcg"] = "0"
     with pytest.raises(MixedCapValidationError, match="band counts"):
         load_mixed_cap(_mutate(tmp_path, bad))
+
+
+def test_membership_flags_must_be_0_or_1(tmp_path: Path) -> None:
+    def bad(rows):
+        rows[0]["in_mcg"] = "true"
+    with pytest.raises(MixedCapValidationError, match="in_mcg must be 0 or 1"):
+        load_mixed_cap(_mutate(tmp_path, bad))
+
+
+def test_loader_itself_rejects_an_as100_constituent(tmp_path: Path) -> None:
+    first = next(csv.DictReader(MIXED_CAP_CSV.open(encoding="utf-8")))["ticker"]
+    with pytest.raises(MixedCapValidationError, match="AS-100 constituents"):
+        load_mixed_cap(MIXED_CAP_CSV, large_cap_tickers={first})
+
+
+def test_unknown_band_and_bad_growth_leg_are_rejected(tmp_path: Path) -> None:
+    def band(rows):
+        rows[0]["cap_band"] = "Giant"
+    with pytest.raises(MixedCapValidationError, match="unknown cap_band"):
+        load_mixed_cap(_mutate(tmp_path, band))
+
+    def leg(rows):
+        rows[0]["growth_leg"] = "G9"
+    with pytest.raises(MixedCapValidationError, match="growth_leg"):
+        load_mixed_cap(_mutate(tmp_path, leg))

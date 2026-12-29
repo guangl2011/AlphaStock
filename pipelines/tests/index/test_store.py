@@ -91,3 +91,25 @@ class TestPublish:
     def test_empty_batch_refused(self) -> None:
         with pytest.raises(EngineError, match="empty index batch"):
             publish_index_levels(FakeConnection(), [])
+
+
+def test_conflicting_level_is_never_dropped_silently() -> None:
+    """Identical re-publish is a no-op; a different stored hash must hit the
+    append-only trigger (via a conditional UPDATE) and roll the batch back."""
+    from pipelines.indices.store import _INSERT_LEVEL_SQL
+
+    sql = " ".join(_INSERT_LEVEL_SQL.split())
+    assert "DO NOTHING" not in sql
+    assert "ON CONFLICT (index_id, date) DO UPDATE SET hash = EXCLUDED.hash" in sql
+    assert "WHERE index_levels.hash <> EXCLUDED.hash" in sql
+
+
+def test_cli_refuses_to_publish_fixture_levels() -> None:
+    """--store with fixture closes is a usage error, before any computation."""
+    import pytest
+
+    from pipelines.indices.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--store"])
+    assert exc.value.code == 2

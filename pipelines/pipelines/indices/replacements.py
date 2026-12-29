@@ -96,3 +96,50 @@ def due_on(
             universe, r.remove_ticker, r.add_ticker, r.reason,
         )
     return due
+
+
+def validate_replacements(
+    replacements: list[Replacement],
+    compositions: dict[str, list[str]],
+    universe_labels: dict[str, str],
+) -> None:
+    """Reject a replacement feed that would silently misbehave (methodology v4.0).
+
+    * every row's universe label must name a computed index — an unknown or
+      legacy label (e.g. v3.0 ``Mixed``) would otherwise be skipped forever;
+    * the outgoing name must be a constituent of that index;
+    * a mixed-cap index may never take on an AS-100 (Large-Cap) constituent;
+    * AS-MCG100 and AS-MCB100 share names by design, so removing a shared name
+      needs a row for both indices — otherwise the two drift apart unnoticed.
+    """
+    index_of = {label: index_id for index_id, label in universe_labels.items()}
+    large = set(compositions.get("AS-100", []))
+    mcg = set(compositions.get("AS-MCG100", []))
+    mcb = set(compositions.get("AS-MCB100", []))
+    removed: dict[str, set[str]] = {}
+    for rep in replacements:
+        index_id = index_of.get(rep.universe)
+        if index_id is None:
+            raise ReplacementError(
+                f"replacement {rep.remove_ticker} -> {rep.add_ticker}: unknown universe "
+                f"{rep.universe!r}; expected one of {sorted(index_of)}"
+            )
+        if rep.remove_ticker not in set(compositions[index_id]):
+            raise ReplacementError(
+                f"replacement in {rep.universe}: {rep.remove_ticker} is not a constituent"
+            )
+        if index_id != "AS-100" and rep.add_ticker in large:
+            raise ReplacementError(
+                f"replacement in {rep.universe}: {rep.add_ticker} is an AS-100 constituent; "
+                "mixed-cap indices never overlap AS-100"
+            )
+        removed.setdefault(rep.remove_ticker, set()).add(index_id)
+    for ticker, indices in sorted(removed.items()):
+        if ticker in mcg and ticker in mcb and indices & {"AS-MCG100", "AS-MCB100"} != {
+            "AS-MCG100", "AS-MCB100"
+        }:
+            raise ReplacementError(
+                f"{ticker} is shared by AS-MCG100 and AS-MCB100 but the feed only replaces it "
+                f"in {sorted(indices)} — add the matching row for the other index"
+            )
+

@@ -4,6 +4,7 @@
  * lives in the `as_lang` cookie, set by the /lang route from the nav switch.
  */
 import { cookies } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 
 import { MESSAGES, type Messages } from "./messages";
 
@@ -27,7 +28,10 @@ export async function getLocale(): Promise<Locale> {
     const store = await cookies();
     const value = store.get(LOCALE_COOKIE)?.value;
     return isLocale(value) ? value : "en";
-  } catch {
+  } catch (error) {
+    // Let Next's own control-flow signals (dynamic rendering, redirects)
+    // through; only a missing request scope (tests, scripts) falls back.
+    unstable_rethrow(error);
     return "en";
   }
 }
@@ -44,8 +48,18 @@ export async function getI18n(): Promise<{ locale: Locale; t: Messages }> {
 
 /** Only same-site relative paths may be redirect targets after a switch. */
 export function safeNextPath(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) {
+  // Control characters (tab, LF, CR, …) are stripped by the WHATWG URL parser,
+  // so "/\t/evil.com" would become the protocol-relative "//evil.com". Reject
+  // them outright, then judge the path the way a browser will resolve it.
+  if (!next || /[\u0000-\u001f\u007f]/.test(next)) return "/";
+  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return "/";
+  const base = "https://same-origin.invalid";
+  let resolved: URL;
+  try {
+    resolved = new URL(next, base);
+  } catch {
     return "/";
   }
-  return next;
+  if (resolved.origin !== base) return "/";
+  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 }

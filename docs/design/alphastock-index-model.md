@@ -98,6 +98,7 @@ First-Monday review per index, separately: re-screen against §3 with fresh data
 
 ## 8. Decisions and open questions
 
+- **Store ids for v4.0 (decided 2026-12-25, A7).** `index_levels` was confirmed empty, so migration `0005_index_ids_v4.sql` simply widens the id check to AS-100 / AS-MCG100 / AS-MCB100 — and refuses to run on a non-empty table, because v3.0 AS-100 (Mixed) rows would splice with v4.0 AS-100 (Large-Cap) under one id. Publishing a different level for an already-stored day now fails the whole batch (append-only trigger) instead of being dropped silently, and only live Tiingo levels may be published (`--store` requires `--mode live`).
 - **PSTG → P (decided 2026-11-14, A7).** Pure Storage became Everpure and moved NYSE ticker PSTG → P on 2026-04-17; the old "no EOD history" exclusion was a stale ticker. AS-100 holds P; `index_exclusions.csv` is empty. Rule: research a ticker change before documenting any exclusion.
 - **Index ids (decided 2026-11-14).** AS-100 = Large-Cap, AS-MCG100 = Mixed-Cap-Growth, AS-MCB100 = Mixed-Cap-Balanced; MCG/MCB may overlap.
 - **Open — orphaned large caps.** 22 names in the signal-coverage universe (`data/universe.csv`) now sit in no index, including NVDA, AVGO, TSM, VST, CEG, GEV, ETN, PWR, VRT, EQIX and AEP — the old Mixed universe's large-cap tier and the weekly top-10 watchlist. They were kept out of the Large-Cap 100 only by v3.0's disjointness rule, which v4.0 no longer needs at ≥ $10B. Recommended: fold them into AS-100 at the next monthly review (same-category replacement of the weakest qualifiers).

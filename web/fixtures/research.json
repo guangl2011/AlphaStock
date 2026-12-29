@@ -13,7 +13,7 @@
  },
  "caveats": [
   "Current-constituent backtest: all three universes were selected in Nov 2026 with hindsight, so the 2020-2026 series carries survivorship and look-ahead bias by construction. Read it as 'how today's names travelled', not as an achievable track record.",
-  "Price return only (ordinary dividends unadjusted), equal weight, quarterly rebalance on the last trading day of Mar/Jun/Sep/Dec — production methodology v4.0 mechanics.",
+  "Price return, equal weight, quarterly rebalance on the last trading day of Mar/Jun/Sep/Dec — production methodology v4.0 mechanics. Ordinary dividends are unadjusted, but any single distribution worth more than 2% of the price (e.g. some MLP and REIT payouts) is neutralised like a special dividend, so those names carry part of their income return.",
   "Late listings (IPO / spin-off / relisting / de-SPAC after 2020-01-02) enter at the first quarterly rebalance on/after their sourced regular-way listing date (data/research/listing_dates.csv); when-issued, OTC and SPAC trust-shell prints never count.",
   "Research source: Yahoo Finance EOD via yfinance (split-adjusted close). Not a licensed index-data feed; internal research view only, never a published index value (methodology §8 publication gate).",
   "Universes are the v4.0 lists checked into this repo: AS-100 from large_cap_100.csv (2026-11-09 construction) and AS-MCG100 / AS-MCB100 from mixed_cap_universe.csv (2026-11-13 screen built from You.com discovery and Yahoo caps). Cap bands are today's, not 2020's, so names that grew into a band are backtested inside it.",
@@ -22,7 +22,7 @@
  ],
  "caveats_zh": [
   "本回测采用当前成分股：三个宇宙均于 2026 年 11 月在已知结果的情况下选出，因此 2020–2026 年序列天然带有幸存者偏差和前视偏差。请将其理解为“当前这批股票的历史走势”，而非可实现的业绩记录。",
-  "仅计价格收益（普通股息不调整），等权重，于每年 3/6/9/12 月最后一个交易日季度再平衡，沿用生产方法论 v4.0 的计算机制。",
+  "计算价格收益，等权重，于每年 3/6/9/12 月最后一个交易日季度再平衡，沿用生产方法论 v4.0 的计算机制。普通股息不调整，但单次派息超过股价 2% 的（如部分 MLP 与 REIT）按特别股息处理，因此这些股票包含部分股息收益。",
   "2020-01-02 之后上市的公司（IPO、分拆、重新上市、SPAC 合并）在其有据可查的正式上市日之后的首个季度再平衡日纳入（见 data/research/listing_dates.csv）；when-issued、场外（OTC）及 SPAC 空壳期报价一律不计。",
   "研究数据来源：经 yfinance 获取的 Yahoo Finance 日终数据（经拆股调整的收盘价）。并非授权指数数据，仅供内部研究，绝不作为对外发布的指数值（方法论第 8 节发布门槛）。",
   "宇宙为仓库中的 v4.0 名单：AS-100 取自 large_cap_100.csv（2026-11-09 构建），AS-MCG100 / AS-MCB100 取自 mixed_cap_universe.csv（2026-11-13 筛选，基于 You.com 检索与 Yahoo 市值）。市值区间按当前而非 2020 年划分，因此后来才进入该区间的股票也按该区间回测。",
@@ -29304,6 +29304,8 @@
      "source": "https://ir.applieddigital.com/sec-filings/all-sec-filings/content/0001628280-22-023816/apld-20220531.htm",
      "status": "completed",
      "ticker": "APLD",
+     "verified_adjusted": false,
+     "verify_note": "on or before the first close in the frame",
      "yahoo_factor": "0.1667"
     },
     {
@@ -46270,6 +46272,8 @@
      "source": "https://ir.applieddigital.com/sec-filings/all-sec-filings/content/0001628280-22-023816/apld-20220531.htm",
      "status": "completed",
      "ticker": "APLD",
+     "verified_adjusted": false,
+     "verify_note": "on or before the first close in the frame",
      "yahoo_factor": "0.1667"
     },
     {
