@@ -96,7 +96,24 @@ describe("Sidebar", () => {
     expect(html).toContain("Sign out");
   });
 
-  it("renders exactly one language switch link", () => {
+  it("shows the language switch and Settings label while the menu is closed", () => {
+    const query = encodeURIComponent("/themes?year=2026&quarter=Q3");
+    const en = renderSidebar();
+    expect(en).toContain("as-lang-rail");
+    expect(en).toContain("as-lang-mobile");
+    expect(en.split(`href="/lang?l=zh&amp;next=${query}"`).length - 1).toBe(2);
+    expect(en).toContain("<span>Settings</span>");
+    const zh = renderSidebar({
+      locale: "zh",
+      navLabels: MESSAGES.zh.nav,
+      sidebarLabels: MESSAGES.zh.sidebar,
+      accountLabels: MESSAGES.zh.account,
+    });
+    expect(zh.split(`href="/lang?l=en&amp;next=${query}"`).length - 1).toBe(2);
+    expect(zh).toContain("<span>设置</span>");
+  });
+
+  it("renders exactly one language switch link in the menu", () => {
     const html = renderSidebar({ defaultOpen: true });
     expect(html.match(/as-lang-switch/g)?.length).toBe(1);
   });

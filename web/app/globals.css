@@ -107,6 +107,7 @@ code {
   flex-direction: column;
   flex-shrink: 0;
   height: 100vh;
+  height: 100dvh; /* phone toolbars must not cover the bottom controls */
   overflow-y: auto;
   padding: 0.75rem 0.6rem;
   position: sticky;
@@ -261,26 +262,22 @@ code {
   color: #ffffff;
 }
 
-.as-account-avatar {
-  align-items: center;
-  background: var(--brand-cyan);
-  border-radius: 999px;
-  color: #06304a;
+.as-account-text {
   display: flex;
-  flex-shrink: 0;
-  font-weight: 700;
-  height: 1.6rem;
-  justify-content: center;
-  width: 1.6rem;
+  flex-direction: column;
+  line-height: 1.3;
+  min-width: 0;
 }
 
 .as-account-email {
+  font-size: 0.75rem;
+  opacity: 0.8;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.as-collapsed .as-account-email {
+.as-collapsed .as-account-text {
   display: none;
 }
 
@@ -375,6 +372,15 @@ code {
   z-index: 20;
 }
 
+.as-lang-mobile {
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: 6px;
+  color: #ffffff;
+  margin-left: auto;
+  padding: 0.25rem 0.6rem;
+  text-decoration: none;
+}
+
 .as-scrim {
   background: rgb(22 35 59 / 0.5);
   display: none;
@@ -384,6 +390,11 @@ code {
 }
 
 @media (max-width: 900px) {
+  /* Stack the top bar above the page; as a row it became a full-height column. */
+  .as-shell {
+    flex-direction: column;
+  }
+
   .as-mobile-bar {
     display: flex;
   }
@@ -394,6 +405,7 @@ code {
 
   .as-sidebar {
     height: 100vh;
+    height: 100dvh;
     left: 0;
     position: fixed;
     top: 0;

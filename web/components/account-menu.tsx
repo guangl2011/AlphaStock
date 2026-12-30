@@ -1,8 +1,8 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, useActionState } from "react";
+import { useEffect, useRef, useState, useActionState } from "react";
 
+import { LangSwitch } from "@/components/lang-switch";
 import {
   changePasswordAction,
   signOutAction,
@@ -10,38 +10,6 @@ import {
 } from "@/lib/auth-actions";
 import type { Locale } from "@/lib/i18n";
 import type { Messages } from "@/lib/messages";
-
-/** Same path + query, other language — period selections like /themes?year=2026&quarter=Q3 survive the switch. */
-function LangSwitchLink({ other, labels }: { other: Locale; labels: Messages["nav"] }) {
-  const pathname = usePathname() || "/";
-  const query = useSearchParams().toString();
-  const next = query ? `${pathname}?${query}` : pathname;
-  return (
-    <a
-      className="as-lang-switch"
-      href={`/lang?l=${other}&next=${encodeURIComponent(next)}`}
-      aria-label={labels.switchLabel}
-      lang={other === "zh" ? "zh-Hans" : "en"}
-    >
-      {labels.switchTo}
-    </a>
-  );
-}
-
-/** Language anchor rendered before hydration resolves the query string (same href minus the query). */
-function LangSwitchFallback({ other, labels }: { other: Locale; labels: Messages["nav"] }) {
-  const pathname = usePathname() || "/";
-  return (
-    <a
-      className="as-lang-switch"
-      href={`/lang?l=${other}&next=${encodeURIComponent(pathname)}`}
-      aria-label={labels.switchLabel}
-      lang={other === "zh" ? "zh-Hans" : "en"}
-    >
-      {labels.switchTo}
-    </a>
-  );
-}
 
 const INITIAL_PASSWORD: ChangePasswordState = { status: "idle" };
 
@@ -60,7 +28,7 @@ export interface AccountMenuProps {
 }
 
 /**
- * Bottom-of-rail account popup. Email, language switch, disabled light mode,
+ * Bottom-of-rail Settings popup. Email, language switch, disabled light mode,
  * a functional change-password (inline, via Supabase updateUser) and a
  * functional sign-out server action. In fixture mode the password item stays
  * disabled — the demo session has no real credential to change.
@@ -82,7 +50,6 @@ export function AccountMenu({
     INITIAL_PASSWORD,
   );
   const containerRef = useRef<HTMLDivElement>(null);
-  const other: Locale = locale === "en" ? "zh" : "en";
 
   // Close on click-outside and Escape while open; both listeners exist only
   // when open, so closed menus cost nothing.
@@ -110,20 +77,21 @@ export function AccountMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={labels.title}
+        title={labels.title}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="as-account-avatar" aria-hidden="true">
-          {email.slice(0, 1).toUpperCase()}
+        <span className="as-nav-icon" aria-hidden="true">
+          ⚙
         </span>
-        <span className="as-account-email">{email}</span>
+        <span className="as-account-text">
+          <span>{labels.title}</span>
+          <span className="as-account-email">{email}</span>
+        </span>
       </button>
       {open ? (
         <div className="as-account-popover" role="menu" aria-label={labels.title}>
           <p className="as-account-identity">{email}</p>
-          {/* useSearchParams needs a Suspense boundary to keep pages statically renderable. */}
-          <Suspense fallback={<LangSwitchFallback other={other} labels={navLabels} />}>
-            <LangSwitchLink other={other} labels={navLabels} />
-          </Suspense>
+          <LangSwitch locale={locale} labels={navLabels} className="as-lang-switch" />
           <button
             type="button"
             className="as-account-item"

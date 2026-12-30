@@ -243,6 +243,36 @@ test("language switch renders one language at a time and keeps the page", async 
   await expect(page.locator("h1")).toHaveText("Indices");
 });
 
+test("language and Settings are visible without opening a menu", async ({ page }) => {
+  await page.goto("/themes?year=2026&quarter=Q3");
+  await expect(page.locator("button.as-account-toggle")).toContainText("Settings");
+  const rail = page.locator(".as-lang-rail");
+  await expect(rail).toBeInViewport();
+  await expect(rail).toContainText("中文");
+  await rail.click();
+  await expect(page).toHaveURL(/\/themes\?year=2026&quarter=Q3$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
+  await expect(page.locator("button.as-account-toggle")).toContainText("设置");
+});
+
+test("phones get the language switch in the top bar and Settings in the drawer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/feed");
+  // The bar sits above the page, which keeps the full width.
+  expect((await page.locator(".as-mobile-bar").boundingBox())?.height).toBeLessThan(80);
+  expect((await page.locator(".as-content").boundingBox())?.width).toBe(375);
+  await page.locator(".as-mobile-toggle").click();
+  await expect(page.locator("button.as-account-toggle")).toBeInViewport();
+  await page.locator("button.as-account-toggle").click();
+  await expect(page.locator(".as-account-popover")).toBeInViewport();
+  await page.reload();
+  await page.locator(".as-lang-mobile").click();
+  await expect(page).toHaveURL(/\/feed$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
+});
+
 test("language switch keeps the current path and query string", async ({ page }) => {
   await page.goto("/themes?year=2026&quarter=Q3");
   await expect(page.locator("h1")).toHaveText("Theme Explorer");

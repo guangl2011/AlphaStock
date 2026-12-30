@@ -473,7 +473,7 @@ const en = {
     help: "Help",
   },
   account: {
-    title: "Account",
+    title: "Settings",
     lightMode: "Light mode",
     comingSoon: "Coming soon",
     changePassword: "Change password",
@@ -603,7 +603,7 @@ const zh: Messages = {
     reports: "周报",
     screener: "筛选器",
     watchlist: "自选清单",
-    switchTo: "EN",
+    switchTo: "English",
     switchLabel: "Switch language to English",
   },
   dailyAlpha: {
@@ -1039,7 +1039,7 @@ const zh: Messages = {
     help: "帮助",
   },
   account: {
-    title: "账号",
+    title: "设置",
     lightMode: "亮光模式",
     comingSoon: "即将上线",
     changePassword: "修改密码",
