@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { AccountMenu } from "@/components/account-menu";
+import { LangSwitch } from "@/components/lang-switch";
 import type { Locale } from "@/lib/i18n";
 import type { NavItem } from "@/lib/nav";
 import type { Messages } from "@/lib/messages";
@@ -108,6 +109,7 @@ export function Sidebar({
         <Link href="/" className="as-logo">
           Alpha<span>Stock</span>
         </Link>
+        <LangSwitch locale={locale} labels={navLabels} className="as-lang-mobile" />
       </div>
       {mobileOpen ? (
         <div
@@ -140,6 +142,13 @@ export function Sidebar({
           {items.map(navLink)}
         </nav>
         <div className="as-sidebar-bottom">
+          {/* Always visible: inside the Settings popup alone, nobody found it. */}
+          <LangSwitch locale={locale} labels={navLabels} className="as-nav-link as-lang-rail">
+            <span className="as-nav-icon" aria-hidden="true">
+              🌐
+            </span>
+            <span className="as-nav-label">{navLabels.switchTo}</span>
+          </LangSwitch>
           <AccountMenu
             email={email}
             locale={locale}
